@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SOU Production Log (90×77mm対応)</title>
+    <meta name="theme-color" content="#d1cbc4">
+
+    <style>
+        :root { --main-color: #d1cbc4; --accent-color: #8c847c; --bg-color: #faf9f8; --text-color: #5a5a5a; }
+        body { font-family: 'Helvetica Neue', Arial, sans-serif; text-align: center; background-color: var(--bg-color); color: var(--text-color); margin: 0; padding: 20px; }
+        
+        .layout-selector {
+            background: white; padding: 12px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.03);
+            max-width: 400px; margin: 0 auto 20px; display: flex; flex-direction: column; gap: 8px; text-align: left;
+        }
+        .layout-selector label { font-size: 14px; cursor: pointer; display: flex; align-items: center; gap: 8px; font-weight: bold; }
+
+        #video-container { 
+            position: relative; width: 100%; max-width: 320px; margin: 0 auto 20px; 
+            border-radius: 12px; overflow: hidden; background: #000;
+            aspect-ratio: 3 / 4; /* デフォルト: ヨコ型メモ(写真タテ) */
+            display: none;
+            transition: aspect-ratio 0.3s;
+        }
+        video { width: 100%; height: 100%; object-fit: cover; }
+
+        .card { background: white; padding: 15px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.03); max-width: 400px; margin: 0 auto 20px; }
+        textarea { width: 100%; border: 1px solid var(--main-color); border-radius: 8px; padding: 10px; box-sizing: border-box; font-size: 16px; height: 100px; margin-bottom: 10px; resize: none; }
+        
+        .btn { border: none; padding: 12px 24px; border-radius: 25px; font-size: 15px; cursor: pointer; margin: 5px; }
+        .btn-main { background-color: var(--main-color); color: white; }
+        .btn-accent { background-color: var(--accent-color); color: white; }
+        .btn-outline { background-color: transparent; border: 1px solid var(--accent-color); color: var(--accent-color); }
+        
+        #crop-viewport {
+            position: relative; width: 100%; max-width: 320px; margin: 0 auto 15px;
+            aspect-ratio: 3 / 4; 
+            overflow: hidden; border-radius: 8px; 
+            background: #eee; cursor: move; touch-action: none;
+            display: none;
+            transition: aspect-ratio 0.3s;
+        }
+        #drag-img { position: absolute; top: 0; left: 0; pointer-events: none; }
+
+        #fixed-preview {
+            width: 100%; max-width: 320px; margin: 0 auto 15px;
+            aspect-ratio: 3 / 4; 
+            object-fit: cover;
+            border-radius: 8px;
+            display: none;
+            transition: aspect-ratio 0.3s;
+        }
+
+        #log-list { max-width: 600px; margin: 30px auto; text-align: left; }
+        .log-item { background: white; padding: 10px; border-radius: 8px; margin-bottom: 15px; box-shadow: 0 2px 8px rgba(0,0,0,0.03); }
+        .log-item img { width: 100%; border-radius: 4px; }
+
+        #action-buttons { margin-bottom: 20px; }
+    </style>
+</head>
+<body>
+
+    <div class="layout-selector">
+        <label>
+            <input type="radio" name="memo-layout" value="horizontal" checked>
+            <div>📷 ヨコ型メモ (写真:タテ長 / テキスト:右) <br><span style="font-size:11px; color:#888; font-weight:normal;">出力サイズ: 90×77mm に対応</span></div>
+        </label>
+        <label>
+            <input type="radio" name="memo-layout" value="vertical">
+            <div>📷 タテ型メモ (写真:ヨコ長 / テキスト:下) <br><span style="font-size:11px; color:#888; font-weight:normal;">出力サイズ: 77×90mm に対応</span></div>
+        </label>
+    </div>
+
+    <div id="video-container">
+        <video id="camera-view" autoplay playsinline></video>
+    </div>
+
+    <div id="action-buttons">
+        <button id="start-btn" class="btn btn-main">カメラ</button>
+        <button id="file-btn" class="btn btn-main">ファイル</button>
+        <button id="text-only-btn" class="btn btn-main">テキストのみ</button>
+        <input type="file" id="file-input" accept="image/*" style="display:none;">
+        
+        <button id="shutter-btn" class="btn btn-accent" style="display:none;">撮影する</button>
+        <button id="stop-btn" class="btn btn-outline" style="display:none;">キャンセル</button>
+    </div>
+
+    <div id="memo-area" style="display:none;" class="card">
+        <canvas id="export-canvas" style="display:none;"></canvas>
+        
+        <div id="crop-viewport">
+            <img id="drag-img">
+        </div>
+
+        <img id="fixed-preview">
+
+        <textarea id="memo-input" placeholder="メモを入力..."></textarea>
+        <button id="save-btn" class="btn btn-accent">保存して画像を作成</button>
+        <button onclick="location.reload()" class="btn">やり直し</button>
+    </div>
+
+    <div id="log-list"></div>
+
+    <script>
+        const video = document.getElementById('camera-view');
+        const videoContainer = document.getElementById('video-container');
+        const exportCanvas = document.getElementById('export-canvas');
+        const dragImg = document.getElementById('drag-img');
+        const viewport = document.getElementById('crop-viewport');
+        const fixedPreview = document.getElementById('fixed-preview');
+        const memoArea = document.getElementById('memo-area');
+        
+        const startBtn = document.getElementById('start-btn');
+        const fileBtn = document.getElementById('file-btn');
+        const textOnlyBtn = document.getElementById('text-only-btn');
+        const fileInput = document.getElementById('file-input');
+        const shutterBtn = document.getElementById('shutter-btn');
+        const stopBtn = document.getElementById('stop-btn');
+        const saveBtn = document.getElementById('save-btn');
+        const logList = document.getElementById('log-list');
+
+        let originalImg = null;
+        let currentStream = null;
+        let imgPos = { x: 0, y: 0 };
+        let isDragging = false;
+        let startPos = { x: 0, y: 0 };
+        let isManualMode = false;
+        let isTextOnlyMode = false;
+
+        // レイアウトの切り替え処理
+        const layoutRadios = document.querySelectorAll('input[name="memo-layout"]');
+        layoutRadios.forEach(radio => {
+            radio.addEventListener('change', () => {
+                const layout = document.querySelector('input[name="memo-layout"]:checked').value;
+                const ratio = layout === 'horizontal' ? '3 / 4' : '4 / 3';
+                videoContainer.style.aspectRatio = ratio;
+                viewport.style.aspectRatio = ratio;
+                fixedPreview.style.aspectRatio = ratio;
+                
+                // トリミング中の場合、再計算する
+                if (originalImg && viewport.style.display === 'block') {
+                    initDragMode(originalImg);
+                }
+            });
+        });
+
+        function getFormattedDate() {
+            const now = new Date();
+            const y = now.getFullYear();
+            const m = String(now.getMonth() + 1).padStart(2, '0');
+            const d = String(now.getDate()).padStart(2, '0');
+            const hh = String(now.getHours()).padStart(2, '0');
+            const mm = String(now.getMinutes()).padStart(2, '0');
+            return `${y}-${m}-${d} ${hh}:${mm}`;
+        }
+
+        function hideMainButtons() {
+            startBtn.style.display = 'none';
+            fileBtn.style.display = 'none';
+            textOnlyBtn.style.display = 'none';
+            document.querySelector('.layout-selector').style.display = 'none';
+        }
+
+        function showMainButtons() {
+            startBtn.style.display = 'inline-block';
+            fileBtn.style.display = 'inline-block';
+            textOnlyBtn.style.display = 'inline-block';
+            document.querySelector('.layout-selector').style.display = 'flex';
+        }
+
+        function stopCamera() {
+            if (currentStream) {
+                currentStream.getTracks().forEach(track => track.stop());
+                currentStream = null;
+            }
+            videoContainer.style.display = 'none';
+            shutterBtn.style.display = 'none';
+            stopBtn.style.display = 'none';
+            showMainButtons();
+        }
+
+        textOnlyBtn.onclick = () => {
+            isTextOnlyMode = true;
+            hideMainButtons();
+            viewport.style.display = 'none';
+            fixedPreview.style.display = 'none';
+            memoArea.style.display = 'block';
+            document.getElementById('memo-input').focus();
+        };
+
+        function initDragMode(source) {
+            isManualMode = true;
+            isTextOnlyMode = false;
+            viewport.style.display = 'block';
+            fixedPreview.style.display = 'none';
+
+            const vpW = viewport.clientWidth;
+            const vpH = viewport.clientHeight;
+            const imgAspect = source.width / source.height;
+            const vpAspect = vpW / vpH;
+
+            if (imgAspect > vpAspect) {
+                dragImg.style.height = '100%';
+                dragImg.style.width = 'auto';
+                setTimeout(() => {
+                    imgPos.x = (vpW - dragImg.clientWidth) / 2;
+                    imgPos.y = 0;
+                    updateImgStyle();
+                }, 10);
+            } else {
+                dragImg.style.width = '100%';
+                dragImg.style.height = 'auto';
+                setTimeout(() => {
+                    imgPos.x = 0;
+                    imgPos.y = (vpH - dragImg.clientHeight) / 2;
+                    updateImgStyle();
+                }, 10);
+            }
+            dragImg.src = source.src;
+            memoArea.style.display = 'block';
+        }
+
+        function updateImgStyle() {
+            dragImg.style.left = `${imgPos.x}px`;
+            dragImg.style.top = `${imgPos.y}px`;
+        }
+
+        viewport.onpointerdown = (e) => {
+            isDragging = true;
+            startPos = { x: e.clientX - imgPos.x, y: e.clientY - imgPos.y };
+            viewport.setPointerCapture(e.pointerId);
+        };
+
+        viewport.onpointermove = (e) => {
+            if (!isDragging) return;
+            imgPos.x = e.clientX - startPos.x;
+            imgPos.y = e.clientY - startPos.y;
+            const vpW = viewport.clientWidth;
+            const vpH = viewport.clientHeight;
+            const imgW = dragImg.clientWidth;
+            const imgH = dragImg.clientHeight;
+            if (imgPos.x > 0) imgPos.x = 0;
+            if (imgPos.y > 0) imgPos.y = 0;
+            if (imgPos.x < vpW - imgW) imgPos.x = vpW - imgW;
+            if (imgPos.y < vpH - imgH) imgPos.y = vpH - imgH;
+            updateImgStyle();
+        };
+
+        viewport.onpointerup = () => { isDragging = false; };
+
+        shutterBtn.onclick = () => {
+            isManualMode = false;
+            isTextOnlyMode = false;
+            const vw = video.videoWidth;
+            const vh = video.videoHeight;
+            
+            const layout = document.querySelector('input[name="memo-layout"]:checked').value;
+            const targetAspect = layout === 'horizontal' ? (3 / 4) : (4 / 3);
+            
+            let sw, sh, sx, sy;
+
+            if (vw / vh > targetAspect) {
+                sh = vh; sw = vh * targetAspect; sx = (vw - sw) / 2; sy = 0;
+            } else {
+                sw = vw; sh = vw / targetAspect; sx = 0; sy = (vh - sh) / 2;
+            }
+
+            const canvas = document.createElement('canvas');
+            canvas.width = sw;
+            canvas.height = sh;
+            canvas.getContext('2d').drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
+            
+            const croppedData = canvas.toDataURL('image/png');
+            fixedPreview.src = croppedData;
+            fixedPreview.style.display = 'block';
+            viewport.style.display = 'none';
+            
+            const img = new Image();
+            img.onload = () => { originalImg = img; };
+            img.src = croppedData;
+
+            stopCamera();
+            hideMainButtons();
+            memoArea.style.display = 'block';
+        };
+
+        startBtn.onclick = async () => {
+            try {
+                currentStream = await navigator.mediaDevices.getUserMedia({ 
+                    video: { facingMode: "environment", width: { ideal: 1440 }, height: { ideal: 1440 } } 
+                });
+                video.srcObject = currentStream;
+                videoContainer.style.display = 'block';
+                hideMainButtons();
+                shutterBtn.style.display = 'inline-block';
+                stopBtn.style.display = 'inline-block';
+            } catch (err) { alert("カメラを起動できませんでした。"); }
+        };
+
+        stopBtn.onclick = stopCamera;
+
+        fileBtn.onclick = () => fileInput.click();
+        fileInput.onchange = (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+                const img = new Image();
+                img.onload = () => { 
+                    originalImg = img; 
+                    initDragMode(img); 
+                    hideMainButtons(); 
+                };
+                img.src = ev.target.result;
+            };
+            reader.readAsDataURL(file);
+        };
+
+        // --- 保存処理 ---
+        saveBtn.onclick = () => {
+            const layout = document.querySelector('input[name="memo-layout"]:checked').value;
+            const memoText = document.getElementById('memo-input').value;
+            const fullDateStr = getFormattedDate();
+            
+            // キャンバスサイズ (90mm × 77mm の比率に合わせて 1mm = 10pxとして計算)
+            // ヨコ型: 900 × 770
+            // タテ型: 770 × 900
+            const canvasW = layout === 'horizontal' ? 900 : 770;
+            const canvasH = layout === 'horizontal' ? 770 : 900;
+            
+            exportCanvas.width = canvasW;
+            exportCanvas.height = canvasH;
+            const ctx = exportCanvas.getContext('2d');
+
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, canvasW, canvasH);
+            ctx.fillStyle = "#5a5a5a";
+            
+            const wrapText = (context, text, maxWidth) => {
+                const rawLines = text.split('\n');
+                const lines = [];
+                rawLines.forEach(line => {
+                    let currentLine = '';
+                    for (let i = 0; i < line.length; i++) {
+                        let testLine = currentLine + line[i];
+                        let metrics = context.measureText(testLine);
+                        if (metrics.width > maxWidth && currentLine !== '') {
+                            lines.push(currentLine);
+                            currentLine = line[i];
+                        } else {
+                            currentLine = testLine;
+                        }
+                    }
+                    lines.push(currentLine);
+                });
+                return lines;
+            };
+
+            if (isTextOnlyMode) {
+                const padding = 50;
+                ctx.font = "28px sans-serif";
+                const maxWidth = canvasW - (padding * 2);
+                const wrappedLines = wrapText(ctx, memoText, maxWidth);
+
+                let textY = padding + 40;
+                wrappedLines.forEach(line => {
+                    ctx.fillText(line, padding, textY);
+                    textY += 42;
+                });
+                
+                ctx.font = "20px sans-serif";
+                ctx.fillText(fullDateStr, padding, canvasH - padding);
+                
+            } else {
+                let sx, sy, sw, sh;
+                if (isManualMode) {
+                    const scale = originalImg.width / dragImg.clientWidth;
+                    sx = -imgPos.x * scale;
+                    sy = -imgPos.y * scale;
+                    sw = viewport.clientWidth * scale;
+                    sh = viewport.clientHeight * scale;
+                } else {
+                    sx = 0; sy = 0; sw = originalImg.width; sh = originalImg.height;
+                }
+
+                if (layout === 'horizontal') {
+                    // ヨコ型: 写真タテ長(3:4)、テキスト右
+                    const photoW = 518;
+                    const photoH = 690;
+                    const padding = 40;
+                    
+                    ctx.drawImage(originalImg, sx, sy, sw, sh, padding, padding, photoW, photoH);
+                    
+                    const textX = padding + photoW + 40; 
+                    const maxWidth = canvasW - textX - 40; 
+                    
+                    ctx.font = "22px sans-serif";
+                    const wrappedLines = wrapText(ctx, memoText, maxWidth);
+
+                    let textY = padding + 30; 
+                    wrappedLines.forEach(line => {
+                        ctx.fillText(line, textX, textY);
+                        textY += 34;
+                    });
+
+                    ctx.font = "16px sans-serif";
+                    ctx.fillText(fullDateStr, textX, canvasH - padding - 5);
+
+                } else {
+                    // タテ型: 写真ヨコ長(4:3)、テキスト下
+                    const photoW = 690;
+                    const photoH = 518;
+                    const padding = 40;
+                    
+                    ctx.drawImage(originalImg, sx, sy, sw, sh, padding, padding, photoW, photoH);
+                    
+                    const textX = padding;
+                    const textY_start = padding + photoH + 45;
+                    const maxWidth = canvasW - (padding * 2);
+                    
+                    ctx.font = "24px sans-serif";
+                    const wrappedLines = wrapText(ctx, memoText, maxWidth);
+
+                    let textY = textY_start; 
+                    wrappedLines.forEach(line => {
+                        ctx.fillText(line, textX, textY);
+                        textY += 36;
+                    });
+
+                    ctx.font = "18px sans-serif";
+                    ctx.fillText(fullDateStr, padding, canvasH - padding);
+                }
+            }
+
+            const finalImage = exportCanvas.toDataURL('image/png');
+            const link = document.createElement('a');
+            link.download = `SOU_Log_${new Date().getTime()}.png`;
+            link.href = finalImage;
+            link.click();
+
+            const item = document.createElement('div');
+            item.className = 'log-item';
+            item.innerHTML = `<img src="${finalImage}">`;
+            logList.insertBefore(item, logList.firstChild);
+
+            memoArea.style.display = 'none';
+            showMainButtons();
+            document.getElementById('memo-input').value = '';
+            isTextOnlyMode = false;
+        };
+    </script>
+</body>
+</html>
